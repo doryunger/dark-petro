@@ -3,7 +3,7 @@ import type { Tab } from "./types";
 export const FLY_ZOOM = 11;
 export const FLY_UP_TO_ZOOM = 10;
 export const MAX_TILE_ZOOM = 14;
-export const START_MAX_ZOOM = 4;
+export const START_PADDING_PX = 48;
 export const ROW_HEIGHT_REM = 4.375;
 export const ROW_TOP_REM = 0.5;
 export const HISTORY_ROWS = 3;
