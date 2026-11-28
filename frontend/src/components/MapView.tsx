@@ -1,7 +1,7 @@
 import { AttributionControl, Map as MapboxMap, Marker, NavigationControl, Popup, ScaleControl, type GeoJSONSource } from "mapbox-gl";
 import { createEffect, createSignal, onSettled, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { FLY_ZOOM, MAX_TILE_ZOOM, START_MAX_ZOOM, TABS } from "../lib/constants";
+import { FLY_ZOOM, MAX_TILE_ZOOM, START_PADDING_PX, TABS } from "../lib/constants";
 import { toEntry, uniqueEntries } from "../lib/entries";
 import { activityTileUrl } from "../lib/filters";
 import { featureBounds, shouldFly, topCenter } from "../lib/geo";
@@ -184,7 +184,7 @@ export default function MapView(props: Props) {
     instance.on("moveend", () => schedule(false));
 
     const start = featureBounds(areas);
-    if (start) instance.fitBounds(start, { padding: 48, maxZoom: START_MAX_ZOOM, duration: 0 });
+    if (start) instance.fitBounds(start, { padding: START_PADDING_PX, duration: 0 });
 
     const entryOf = (feature: TileFeature & { layer: { id: string } }, layer: Tab): Entry | null => {
       if (feature.layer.id !== "history") return toEntry(feature, layer, props.heads.counts);

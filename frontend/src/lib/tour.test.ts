@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { minSide, padRect, placeCard, previousPositions, rectOfPoints, tourVessel, type Rect } from "./tour";
+import { longestVessel, minSide, padRect, placeCard, previousPositions, rectOfPoints, tourVessel, type Rect } from "./tour";
 import type { Entry } from "./types";
 
 const screen: Rect = { left: 0, top: 0, right: 1200, bottom: 800 };
@@ -21,6 +21,15 @@ describe("tour", () => {
 
   it("picks no vessel when only pairs are listed", () => {
     expect(tourVessel([vessel("pair", 4, "off_sohar", "pairs")], "off_sohar")).toBeNull();
+  });
+
+  it("finds the vessel with the most positions inside the filter, wherever it is", () => {
+    const t = Date.UTC(2026, 10, 20) / 1000;
+    const row = (id: string, imo: string, at: number) => ({ id, imo, t: at, source: "s1" });
+    const rows = [row("a1", "1111111", t), row("b1", "2222222", t), row("b2", "2222222", t + 60), row("b3", "2222222", t + 120), row("c1", "3333333", t - 30 * 86400), row("c2", "3333333", t - 31 * 86400)];
+    const range = { from: "2026-11-19", to: "2026-11-28", sources: ["s1"] };
+    expect(longestVessel(rows, range)).toEqual({ imo: "2222222", previous: 2 });
+    expect(longestVessel(rows, { ...range, sources: ["s2"] })).toBeNull();
   });
 
   it("wraps projected points in a rectangle", () => {

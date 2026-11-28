@@ -1,10 +1,11 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { DEFAULT_RANGE_DAYS, START_MAX_ZOOM, TOUR_HOT_SPOT, TOUR_MIN_PREVIOUS } from "../lib/constants";
+import { DEFAULT_RANGE_DAYS, START_PADDING_PX, TOUR_HOT_SPOT, TOUR_MIN_PREVIOUS } from "../lib/constants";
+import { fetchTrack } from "../lib/api";
 import { addDays, dayIndex } from "../lib/dates";
 import { featureBounds } from "../lib/geo";
 import { markTourSeen } from "../lib/tourSeen";
-import { minSide, padRect, placeCard, previousPositions, rectOfPoints, tourVessel, type Point, type Rect, type Size } from "../lib/tour";
-import type { Entry, Filter, HotSpotCollection, HotSpotFeature, Meta, Tab } from "../lib/types";
+import { longestVessel, minSide, padRect, placeCard, previousPositions, rectOfPoints, tourVessel, type Point, type Rect, type Size } from "../lib/tour";
+import type { Entry, Filter, HotSpotCollection, HotSpotFeature, Meta, SanctionedDetection, Tab } from "../lib/types";
 import type { MapHandle } from "./MapView";
 
 const START_DELAY_MS = 600;
@@ -16,16 +17,17 @@ const MIN_HIGHLIGHT_PX = 56;
 const PANEL_INSET_PX = 1;
 const HIGHLIGHT_RADIUS_PX = 4;
 const FIT_PADDING_PX = 150;
-const RESET_PADDING_PX = 48;
 const WIDER_RANGE_DAYS = 30;
 const FIELD_PAD_PX = 6;
 const SLIDE_DELAY_MS = 700;
 const SLIDE_MS = 2000;
+const RESULT_HOLD_MS = 2000;
 const FIELD_TARGETS: Target[] = ["time-range", "sources"];
 
-type Target = "none" | "spots" | "reel" | "details" | "pair" | "filters" | "time-range" | "sources";
+type Target = "none" | "spots" | "reel" | "details" | "pair" | "filters" | "time-range" | "sources" | "map";
 
 const MAP_TARGETS: Target[] = ["spots", "pair"];
+const RANGE_DEMO_TARGETS: Target[] = ["time-range", "map"];
 
 type Text = string | (() => string);
 
@@ -144,6 +146,7 @@ interface Props {
   onSlide: (span: [number, number]) => void;
   hotSpots: HotSpotCollection;
   entries: Entry[];
+  detections: SanctionedDetection[];
   onSelect: (entry: Entry) => void;
   onTab: (tab: Tab) => void;
 }
@@ -151,6 +154,7 @@ interface Props {
 export default function Tour(props: Props) {
   const [index, setIndex] = createSignal(-1);
   const [busy, setBusy] = createSignal(false);
+  const [demo, setDemo] = createSignal(false);
   const [rects, setRects] = createSignal<Rect[]>([]);
   const [area, setArea] = createSignal<Rect>({ left: 0, top: 0, right: 0, bottom: 0 });
   const [pos, setPos] = createSignal<Point | null>(null);
@@ -179,7 +183,7 @@ export default function Tour(props: Props) {
     if (!current) return;
     const screen = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const mapBox = domRect("map") ?? screen;
-    const targets = Array.isArray(current.target) ? current.target : [current.target];
+    const targets = demo() ? RANGE_DEMO_TARGETS : Array.isArray(current.target) ? current.target : [current.target];
     const next: Rect[] = [];
     for (const target of targets) {
       if (target === "spots" && handle) next.push(...props.hotSpots.features.map((f) => featureRect(handle, f)).filter((r): r is Rect => r !== null));
@@ -197,9 +201,9 @@ export default function Tour(props: Props) {
   };
 
   createEffect(
-    () => [busy(), step()] as const,
-    ([working, current]) => {
-      if (working || !current) return undefined;
+    () => [busy() && !demo(), step()] as const,
+    ([hidden, current]) => {
+      if (hidden || !current) return undefined;
       const frame = requestAnimationFrame(measure);
       window.addEventListener("resize", measure);
       return () => {
@@ -212,7 +216,7 @@ export default function Tour(props: Props) {
   createEffect(
     () => [rects(), area(), step()] as const,
     ([nextRects, nextArea, current]) => {
-      if (!cardEl || !current) return;
+      if (!cardEl?.isConnected || !current) return;
       const { width, height } = cardEl.getBoundingClientRect();
       setPos(placeCard(nextRects, { width, height }, nextArea));
     },
@@ -224,7 +228,7 @@ export default function Tour(props: Props) {
     if (now.from !== startFilter.from || now.to !== startFilter.to || now.sources.join() !== startFilter.sources.join()) props.onFilter(startFilter);
     const bounds = featureBounds(props.hotSpots);
     const handle = props.map();
-    if (handle && bounds) await handle.fitBounds(bounds, RESET_PADDING_PX, START_MAX_ZOOM);
+    if (handle && bounds) await handle.fitBounds(bounds, START_PADDING_PX);
     await handle?.whenSettled();
   };
 
@@ -278,12 +282,26 @@ export default function Tour(props: Props) {
     return vessel !== null && previousPositions(vessel) >= TOUR_MIN_PREVIOUS;
   };
 
-  const widenToHistory = async (handle: MapHandle | undefined) => {
-    const bounds = featureBounds(props.hotSpots);
-    if (hasHistory() || !handle || !bounds) return;
-    await handle.fitBounds(bounds, RESET_PADDING_PX, START_MAX_ZOOM);
-    await handle.whenSettled();
-    await waitFor(hasHistory, VIEW_WAIT_MS);
+  const hotSpotOf = async (imo: string) => {
+    const points = await fetchTrack(imo, props.filter).catch(() => []);
+    const [newest] = [...points].sort((a, b) => b.t - a.t);
+    return props.hotSpots.features.find((f) => f.properties.name === newest?.hot_spot) ?? null;
+  };
+
+  const showVessel = async (handle: MapHandle | undefined) => {
+    const isVessel = () => props.entries.some((e) => e.tab === "sanctioned");
+    await waitFor(isVessel, VIEW_WAIT_MS);
+    if (hasHistory()) return true;
+    const best = longestVessel(props.detections, props.filter);
+    const better = best !== null && (best.previous >= TOUR_MIN_PREVIOUS || !isVessel());
+    const area = better ? await hotSpotOf(best.imo) : null;
+    const bounds = area ? featureBounds({ type: "FeatureCollection", features: [area] }) : null;
+    if (handle && bounds) {
+      await handle.fitBounds(bounds, FIT_PADDING_PX);
+      await handle.whenSettled();
+      await waitFor(best && best.previous >= TOUR_MIN_PREVIOUS ? hasHistory : isVessel, VIEW_WAIT_MS);
+    }
+    return isVessel();
   };
 
   const next = async () => {
@@ -321,10 +339,7 @@ export default function Tour(props: Props) {
         props.onTab("sanctioned");
         if (handle && bounds) await handle.fitBounds(bounds, FIT_PADDING_PX);
         await handle?.whenSettled();
-        const isVessel = () => props.entries.some((e) => e.tab === "sanctioned");
-        await waitFor(isVessel, VIEW_WAIT_MS);
-        await widenToHistory(handle);
-        if (isVessel()) setIndex(at + 1);
+        if (await showVessel(handle)) setIndex(at + 1);
         else {
           await backToActivity(handle, focus);
           setIndex(filtersAt);
@@ -347,11 +362,13 @@ export default function Tour(props: Props) {
       } else if (current.id === "time-range") {
         const wider = widerFilter();
         if (wider) {
+          setDemo(true);
           await sleep(SLIDE_DELAY_MS);
           await slideFrom(wider.from);
           await waitFor(() => props.filter.from === wider.from, ENTRIES_WAIT_MS);
           await sleep(POLL_MS);
           await handle?.whenSettled();
+          await sleep(RESULT_HOLD_MS);
         }
         setIndex(at + 1);
       } else if (current.id === "sources") {
@@ -360,6 +377,7 @@ export default function Tour(props: Props) {
       } else if (current.id === "done") finish();
       else setIndex(at + 1);
     } finally {
+      setDemo(false);
       setBusy(false);
     }
   };
@@ -381,7 +399,7 @@ export default function Tour(props: Props) {
     <Show when={step()}>
       {(current) => (
         <div class="tour" role="dialog" aria-label="Guided tour">
-          <Show when={!busy()}>
+          <Show when={!busy() || demo()}>
             <svg class="tour-shade" width={size().width} height={size().height} aria-hidden="true">
               <defs>
                 <mask id="tour-mask">
@@ -396,6 +414,8 @@ export default function Tour(props: Props) {
                 {(r) => <rect class="tour-outline" x={r().left} y={r().top} width={r().right - r().left} height={r().bottom - r().top} rx={HIGHLIGHT_RADIUS_PX} />}
               </For>
             </svg>
+          </Show>
+          <Show when={!busy()}>
             <div ref={(el) => (cardEl = el)} class="tour-card" style={{ left: `${pos()?.x ?? 0}px`, top: `${pos()?.y ?? 0}px`, visibility: pos() ? "visible" : "hidden" }}>
               <div class="tour-count">
                 {index() + 1} / {STEPS.length}

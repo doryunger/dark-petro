@@ -385,7 +385,7 @@ export default function App() {
         onBack={goBack}
       />
       <Show when={TOUR_WANTED && hasView()}>
-        <Tour map={() => mapHandle} filter={filter() as Filter} meta={meta()} onFilter={apply} onSlide={(span) => filtersHandle?.slide(span)} hotSpots={hotSpots() as HotSpotCollection} entries={viewEntries()} onSelect={(entry) => select(entry, true)} onTab={changeTab} />
+        <Tour map={() => mapHandle} filter={filter() as Filter} meta={meta()} onFilter={apply} onSlide={(span) => filtersHandle?.slide(span)} hotSpots={hotSpots() as HotSpotCollection} entries={viewEntries()} detections={sanctionedIndex() ?? []} onSelect={(entry) => select(entry, true)} onTab={changeTab} />
       </Show>
       <Show when={hasView()} fallback={<main class="map" />}>
         <MapView

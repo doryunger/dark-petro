@@ -1,4 +1,5 @@
-import type { Entry } from "./types";
+import { latestPerVessel } from "./heads";
+import type { Entry, Filter, SanctionedDetection } from "./types";
 
 export interface Rect {
   left: number;
@@ -77,4 +78,10 @@ export function tourVessel(entries: Entry[], hotSpot: string): Entry | null {
   const local = (entry: Entry) => Number(entry.hotSpot === hotSpot);
   const ranked = entries.filter((e) => e.tab === "sanctioned").sort((a, b) => previousPositions(b) - previousPositions(a) || local(b) - local(a) || b.t - a.t);
   return ranked[0] ?? null;
+}
+
+export function longestVessel(detections: SanctionedDetection[], filter: Filter): { imo: string; previous: number } | null {
+  const { counts } = latestPerVessel(detections, filter);
+  const [head] = detections.filter((d) => d.imo !== null && counts[d.id] !== undefined).sort((a, b) => counts[b.id] - counts[a.id] || b.t - a.t);
+  return head?.imo ? { imo: head.imo, previous: counts[head.id] - 1 } : null;
 }
