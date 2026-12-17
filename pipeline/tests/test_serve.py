@@ -301,6 +301,17 @@ class Serving(unittest.TestCase):
         self.assertEqual(track["points"][1]["yaw"], 45.0)
         self.assertEqual([p["detection_id"] for p in track["points"]], [None, "SAN-1"])
 
+    def test_every_pair_is_listed_and_one_can_be_asked_for_by_id(self):
+        status, _, body = self.get("/findings")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body)["findings"]), 3)
+        status, _, body = self.get("/findings?from=2026-10-15&to=2026-10-21")
+        self.assertEqual([r["id"] for r in json.loads(body)["findings"]], ["s2_20261020T060000_2"])
+        status, _, body = self.get("/findings/s1_20261010T060000_1")
+        self.assertEqual((status, json.loads(body)["findings"][0]["v1_name"]), (200, "VESSEL ONE 1"))
+        self.assertEqual(self.get("/findings/s1_nothing")[0], 404)
+        self.assertEqual(self.get("/findings/a.b")[0], 400)
+
     def test_activity_records_carry_the_detection_id_when_there_is_one(self):
         status, _, body = self.get("/activities/9123456")
         self.assertEqual(status, 200)

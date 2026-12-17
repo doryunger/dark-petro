@@ -81,3 +81,6 @@
 - The card picked for "Capture details" is the middle of the Fujairah entries in view, not of the whole list: Sohar overlaps the Fujairah view and the first version picked a Sohar card. It goes through the same `select` as a click on the map, so the reel scrolls to it and the map flies to it.
 - `MapHandle.whenSettled` waits for the map's `idle`, capped at 5 s: in a headless browser with software rendering `idle` was unreliable and the tour never started.
 - The overlay is hidden during map flights. Enter or the right arrow goes on.
+
+## pair links
+- `?pair=<finding id>` opens that pair: the date filter and sources widen to hold it, and the first-visit tour does not start, because it would cover the pair the link was about.

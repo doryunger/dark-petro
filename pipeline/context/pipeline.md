@@ -63,3 +63,6 @@
 - `run` syncs from S3 and builds if anything changed, `build` rebuilds from the local mirror only, `watch` does that whenever the mirror changes, `listen` runs on S3 events, `serve` runs the viewer service (it does not touch S3 and needs no AWS keys).
 - `watch` polls the mirror's (path, size, mtime) every `STS_WATCH_S` (5 s), waits for one more poll to see it unchanged, then runs an offline build; the hash makes a no-change run a no-op. It needs no AWS keys.
 - A file lock in the data dir keeps the listener and the hourly timer off the data at the same time. The timer only reconciles in case an event was missed.
+
+## serve.py: findings
+- `/findings` (optional `from`, `to`) and `/findings/<id>` return the same published columns as `/activities/<imo>`, for every pair. They exist so that another public page can match pairs by time and place and link to one; nothing in them is not already in the tiles.

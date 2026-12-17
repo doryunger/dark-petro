@@ -95,6 +95,10 @@ WHERE (vessel_1_imo = ? OR vessel_2_imo = ?){extra}
 ORDER BY capture_utc DESC, finding_id
 """
 
+FINDINGS_SQL = ACTIVITY_SQL.replace("(vessel_1_imo = ? OR vessel_2_imo = ?)", "({where})")
+
+ACTIVITY_KEYS = ("id", "detection_id", "date", "t", "hot_spot", "source", "image", "lon", "lat", "sanctioned", "v1_name", "v1_flag", "v1_imo", "v1_sanctioned", "v2_name", "v2_flag", "v2_imo", "v2_sanctioned")
+
 ACTIVITY_IMOS_SQL = """
 SELECT DISTINCT s.vessel_imo
 FROM read_parquet(?) s
@@ -284,8 +288,20 @@ class Store:
             rows = cur.execute(ACTIVITY_SQL.replace("{extra}", extra).replace("{detection}", self.detection_value(source)), [str(source), imo, imo, *args]).fetchall()
         finally:
             cur.close()
-        keys = ("id", "detection_id", "date", "t", "hot_spot", "source", "image", "lon", "lat", "sanctioned", "v1_name", "v1_flag", "v1_imo", "v1_sanctioned", "v2_name", "v2_flag", "v2_imo", "v2_sanctioned")
-        return [dict(zip(keys, row)) for row in rows]
+        return [dict(zip(ACTIVITY_KEYS, row)) for row in rows]
+
+    def findings(self, filters: dict, finding_id: str | None = None) -> list[dict]:
+        source = self.cfg.current / "findings.parquet"
+        if not source.exists():
+            return []
+        extra, args = filter_clause(filters)
+        where, keys = ("finding_id = ?", [finding_id]) if finding_id else ("true", [])
+        cur = self.con.cursor()
+        try:
+            rows = cur.execute(FINDINGS_SQL.replace("{where}", where).replace("{extra}", extra).replace("{detection}", self.detection_value(source)), [str(source), *keys, *args]).fetchall()
+        finally:
+            cur.close()
+        return [dict(zip(ACTIVITY_KEYS, row)) for row in rows]
 
     def activity_imos(self, filters: dict) -> list[str]:
         sanctioned = self.cfg.current / "sanctioned.parquet"
@@ -365,6 +381,8 @@ def make_handler(store: Store):
                     return self.hot_spots()
                 if path == "/sanctioned-index":
                     return self.sanctioned_index()
+                if path == "/findings" or path.startswith("/findings/"):
+                    return self.findings(path, parts.query)
                 if path == "/activity-imos":
                     return self.activity_imos(parts.query)
                 if path.startswith("/tracks/"):
@@ -415,6 +433,19 @@ def make_handler(store: Store):
                 raise BadRequest("not an activity path")
             filters = parse_filters(query, known_sources(manifest), include_sources=False)
             self.send_json(HTTPStatus.OK, {"imo": m.group(1), "activities": store.activities(m.group(1), filters)})
+
+        def findings(self, path: str, query: str):
+            manifest = store.manifest()
+            if not manifest:
+                return self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "no data yet"})
+            filters = parse_filters(query, known_sources(manifest), include_sources=False)
+            if path == "/findings":
+                return self.send_json(HTTPStatus.OK, {"findings": store.findings(filters)})
+            finding_id = path[len("/findings/"):]
+            if not FINDING_ID_TEXT.fullmatch(finding_id):
+                raise BadRequest("not a finding id")
+            found = store.findings(filters, finding_id)
+            self.send_json(HTTPStatus.OK if found else HTTPStatus.NOT_FOUND, {"findings": found})
 
         def sanctioned_index(self):
             manifest = store.manifest()

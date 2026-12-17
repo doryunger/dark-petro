@@ -6,12 +6,13 @@ import MapView, { type MapHandle } from "./components/MapView";
 import Reel, { type ReelHandle } from "./components/Reel";
 import Toast from "./components/Toast";
 import Tour from "./components/Tour";
-import { fetchActivities, fetchActivityImos, fetchHotSpots, fetchMetadata, fetchSanctionedIndex, fetchTrack } from "./lib/api";
+import { fetchActivities, fetchActivityImos, fetchHotSpots, fetchMetadata, fetchPair, fetchSanctionedIndex, fetchTrack } from "./lib/api";
 import { addDays, defaultFilter, extendToToday, todayUtc } from "./lib/dates";
 import { entryTitle, pinFirst, setHotSpotLabels, sortEntries } from "./lib/entries";
 import { shouldStartTour } from "./lib/tourSeen";
 import { matches } from "./lib/filters";
 import { NO_HEADS, latestPerVessel } from "./lib/heads";
+import { filterShowing, pairFromSearch } from "./lib/pair";
 import { historyOf, imoOf, trackEntry } from "./lib/groups";
 import { trackLine } from "./lib/track";
 import type { ActivityMatch, Entry, Filter, HotSpotCollection, Meta, Order, SanctionedDetection, Tab, TrackPoint } from "./lib/types";
@@ -37,7 +38,8 @@ interface TrackData {
 }
 
 const TOUR_ENABLED = import.meta.env.DEV || import.meta.env.VITE_TOUR === "1";
-const TOUR_WANTED = TOUR_ENABLED && shouldStartTour(window.location.search);
+const PAIR_ID = pairFromSearch(window.location.search);
+const TOUR_WANTED = TOUR_ENABLED && !PAIR_ID && shouldStartTour(window.location.search);
 
 const NO_HOT_SPOTS: HotSpotCollection = { type: "FeatureCollection", features: [] };
 
@@ -333,6 +335,24 @@ export default function App() {
       return valid(current) && (!current.back || valid(current.back)) ? current : NOTHING;
     });
   };
+
+  let pairOpened = false;
+  createEffect(
+    () => Boolean(hasView()),
+    (ready) => {
+      if (!ready || !PAIR_ID || pairOpened) return undefined;
+      pairOpened = true;
+      fetchPair(PAIR_ID)
+        .then(async (entry) => {
+          await mapHandle?.whenSettled();
+          const current = filter();
+          if (current) setFilter(filterShowing(current, entry));
+          select(entry, false);
+        })
+        .catch(() => setToast("Could not open the linked pair."));
+      return undefined;
+    },
+  );
 
   const changeTab = (next: Tab) => {
     vesselOpenRequest += 1;

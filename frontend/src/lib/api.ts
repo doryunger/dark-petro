@@ -1,6 +1,6 @@
 import { toActivityMatch } from "./entries";
 import { activityImosUrl, activityUrl, trackUrl } from "./filters";
-import type { ActivityMatch, ActivityRecord, Filter, HotSpotCollection, Meta, SanctionedDetection, TrackPoint } from "./types";
+import type { ActivityMatch, ActivityRecord, Entry, Filter, HotSpotCollection, Meta, SanctionedDetection, TrackPoint } from "./types";
 
 export async function fetchMetadata(): Promise<Meta> {
   const response = await fetch("/metadata");
@@ -41,4 +41,11 @@ export async function fetchSanctionedIndex(signal?: AbortSignal): Promise<Sancti
   if (!response.ok) throw new Error(`sanctioned index ${response.status}`);
   const payload = (await response.json()) as { detections: [string, string | null, number, string][] };
   return payload.detections.map(([id, imo, t, source]) => ({ id, imo, t, source }));
+}
+
+export async function fetchPair(id: string, signal?: AbortSignal): Promise<Entry> {
+  const response = await fetch(`/findings/${encodeURIComponent(id)}`, { signal });
+  if (!response.ok) throw new Error(`finding ${response.status}`);
+  const payload = (await response.json()) as { findings: ActivityRecord[] };
+  return toActivityMatch(payload.findings[0]).entry;
 }
