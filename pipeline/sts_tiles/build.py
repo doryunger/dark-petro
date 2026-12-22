@@ -45,7 +45,9 @@ TABLE_TYPES = {
     "source": pa.string(),
     "capture_png": pa.string(),
     "yaw": pa.float64(),
-    **{f"vessel_{n}_{k}": t for n in (1, 2) for k, t in (("name", pa.string()), ("flag", pa.string()), ("imo", pa.string()), ("is_sanctioned", pa.bool_()))},
+    "scene_id": pa.string(),
+    "measures": pa.string(),
+    **{f"vessel_{n}_{k}": t for n in (1, 2) for k, t in (("name", pa.string()), ("flag", pa.string()), ("imo", pa.string()), ("is_sanctioned", pa.bool_()), ("lat", pa.float64()), ("lon", pa.float64()))},
 }
 
 

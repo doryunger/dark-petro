@@ -95,9 +95,13 @@ WHERE (vessel_1_imo = ? OR vessel_2_imo = ?){extra}
 ORDER BY capture_utc DESC, finding_id
 """
 
-FINDINGS_SQL = ACTIVITY_SQL.replace("(vessel_1_imo = ? OR vessel_2_imo = ?)", "({where})")
+FINDINGS_SQL = ACTIVITY_SQL.replace("(vessel_1_imo = ? OR vessel_2_imo = ?)", "({where})").replace("\nFROM read_parquet(?)", ",\n  yaw, {geometry}\nFROM read_parquet(?)")
+
+GEOMETRY_COLUMNS = ("scene_id", "measures", "vessel_1_lat", "vessel_1_lon", "vessel_2_lat", "vessel_2_lon")
 
 ACTIVITY_KEYS = ("id", "detection_id", "date", "t", "hot_spot", "source", "image", "lon", "lat", "sanctioned", "v1_name", "v1_flag", "v1_imo", "v1_sanctioned", "v2_name", "v2_flag", "v2_imo", "v2_sanctioned")
+
+FINDINGS_KEYS = ACTIVITY_KEYS + ("yaw", "scene_id", "measures", "v1_lat", "v1_lon", "v2_lat", "v2_lon")
 
 ACTIVITY_IMOS_SQL = """
 SELECT DISTINCT s.vessel_imo
@@ -219,6 +223,7 @@ class Store:
     def __init__(self, cfg):
         self.cfg = cfg
         self.detection_columns: dict[tuple[str, int], bool] = {}
+        self.geometry_columns: dict[tuple[str, int], bool] = {}
         self.con = duckdb.connect()
         self.con.execute("SET TimeZone = 'UTC'")
         self.con.execute("SET memory_limit = ?", [cfg.duckdb_memory])
@@ -240,6 +245,17 @@ class Store:
 
     def detection_value(self, source: Path) -> str:
         return "detection_id" if self.has_detection_id(source) else MISSING_DETECTION_VALUE
+
+    def geometry_value(self, source: Path) -> str:
+        key = (str(source), source.stat().st_mtime_ns)
+        if key not in self.geometry_columns:
+            cur = self.con.cursor()
+            try:
+                found = {r[0] for r in cur.execute("SELECT name FROM parquet_schema(?)", [str(source)]).fetchall()}
+            finally:
+                cur.close()
+            self.geometry_columns = {k: v for k, v in self.geometry_columns.items() if k[0] != key[0]} | {key: all(c in found for c in GEOMETRY_COLUMNS)}
+        return ", ".join(GEOMETRY_COLUMNS) if self.geometry_columns[key] else ", ".join(["NULL"] * len(GEOMETRY_COLUMNS))
 
     def manifest(self) -> dict | None:
         try:
@@ -298,10 +314,13 @@ class Store:
         where, keys = ("finding_id = ?", [finding_id]) if finding_id else ("true", [])
         cur = self.con.cursor()
         try:
-            rows = cur.execute(FINDINGS_SQL.replace("{where}", where).replace("{extra}", extra).replace("{detection}", self.detection_value(source)), [str(source), *keys, *args]).fetchall()
+            rows = cur.execute(FINDINGS_SQL.replace("{where}", where).replace("{extra}", extra).replace("{detection}", self.detection_value(source)).replace("{geometry}", self.geometry_value(source)), [str(source), *keys, *args]).fetchall()
         finally:
             cur.close()
-        return [dict(zip(ACTIVITY_KEYS, row)) for row in rows]
+        out = [dict(zip(FINDINGS_KEYS, row)) for row in rows]
+        for r in out:
+            r["measures"] = json.loads(r["measures"]) if r["measures"] else None
+        return out
 
     def activity_imos(self, filters: dict) -> list[str]:
         sanctioned = self.cfg.current / "sanctioned.parquet"

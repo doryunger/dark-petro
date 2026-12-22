@@ -41,6 +41,7 @@ def finding(n: int, source: str, day: int, **over) -> dict:
         "capture_utc": datetime(2026, 10, day, 6, 0, 0, tzinfo=timezone.utc), "capture_png": f"captures/{n}.png",
         "vessel_1_lat": 24.6, "vessel_1_lon": 57.5, "vessel_1_name": f"VESSEL ONE {n}", "vessel_1_flag": "PA", "vessel_1_is_sanctioned": False, "vessel_1_imo": 9123456,
         "vessel_2_lat": 24.6004, "vessel_2_lon": 57.5004, "vessel_2_name": None, "vessel_2_flag": "KM", "vessel_2_is_sanctioned": True,
+        "scene_id": f"{source.upper()}_SCENE_{n}", "measures": '{"hull_a_length_m": 300.0}',
     }
     return base | over
 
@@ -142,7 +143,7 @@ class BuildWithoutDetectionId(unittest.TestCase):
         root = Path(cls.tmp.name)
         build = root / "builds" / "b1"
         build.mkdir(parents=True)
-        pairs = {k: v for k, v in B.TABLE_TYPES.items() if k != "detection_id"}
+        pairs = {k: v for k, v in B.TABLE_TYPES.items() if k != "detection_id" and k not in V.GEOMETRY_COLUMNS}
         singles = {k: v for k, v in B.SANCTIONED_TYPES.items() if k != "detection_id"}
         B.write_table([finding(1, "s1", 10)], build / "findings.parquet", pairs)
         B.write_table([sanctioned_finding(1, "s1", 12)], build / "sanctioned.parquet", singles)
@@ -181,6 +182,12 @@ class BuildWithoutDetectionId(unittest.TestCase):
         status, body = self.get("/activities/9123456")
         self.assertEqual(status, 200)
         self.assertEqual([r["detection_id"] for r in json.loads(body)["activities"]], [None])
+
+    def test_findings_from_an_older_build_carry_no_vessel_geometry(self):
+        status, body = self.get("/findings")
+        self.assertEqual(status, 200)
+        one = json.loads(body)["findings"][0]
+        self.assertEqual((one["v1_lat"], one["scene_id"], one["measures"]), (None, None, None))
 
 
 @unittest.skipUnless(spatial_available(), "the DuckDB spatial extension is not installed")
@@ -309,6 +316,10 @@ class Serving(unittest.TestCase):
         self.assertEqual([r["id"] for r in json.loads(body)["findings"]], ["s2_20261020T060000_2"])
         status, _, body = self.get("/findings/s1_20261010T060000_1")
         self.assertEqual((status, json.loads(body)["findings"][0]["v1_name"]), (200, "VESSEL ONE 1"))
+        one = json.loads(body)["findings"][0]
+        self.assertEqual((one["v1_lat"], one["v1_lon"], one["v2_lat"], one["v2_lon"]), (24.6, 57.5, 24.6004, 57.5004))
+        self.assertEqual((one["scene_id"], one["measures"]), ("S1_SCENE_1", {"hull_a_length_m": 300.0}))
+        self.assertIsNotNone(one["yaw"])
         self.assertEqual(self.get("/findings/s1_nothing")[0], 404)
         self.assertEqual(self.get("/findings/a.b")[0], 400)
 
